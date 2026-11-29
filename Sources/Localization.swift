@@ -51,10 +51,19 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    @Published var theme: AppTheme {
+        didSet {
+            guard theme != oldValue else { return }
+            defaults.set(theme.rawValue, forKey: AppTheme.storageKey)
+            NotificationCenter.default.post(name: .mungToolsThemeDidChange, object: self)
+        }
+    }
+
     init(defaults: UserDefaults? = nil) {
         let storage = defaults ?? LanguageStorage.defaults
         self.defaults = storage
         self.language = AppLanguage.saved(in: storage)
+        self.theme = AppTheme(rawValue: storage.string(forKey: AppTheme.storageKey) ?? "") ?? .classic
     }
 }
 

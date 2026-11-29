@@ -20,12 +20,30 @@ private func launcherScriptURL(_ value: String, workingDirectory: String) -> URL
     return URL(fileURLWithPath: expandedDirectory, isDirectory: true).appendingPathComponent(path).standardizedFileURL
 }
 
+@MainActor
 private enum PaletteStyle {
-    static let background = Color(red: 28 / 255, green: 28 / 255, blue: 31 / 255)
-    static let raised = Color(red: 37 / 255, green: 37 / 255, blue: 41 / 255)
-    static let border = Color.white.opacity(0.10)
-    static let muted = Color(red: 151 / 255, green: 151 / 255, blue: 160 / 255)
-    static let selection = Color.white.opacity(0.07)
+    private static var electric: Bool { AppTheme.current == .midnightElectric }
+    private static let violet = Color(red: 168 / 255, green: 85 / 255, blue: 247 / 255)   // #A855F7
+    static var background: Color {
+        electric ? Color(red: 42 / 255, green: 14 / 255, blue: 92 / 255).opacity(0.80)   // #2A0E5C at 80%
+            : Color(red: 28 / 255, green: 28 / 255, blue: 31 / 255)
+    }
+    static var raised: Color {
+        electric ? Color(red: 64 / 255, green: 26 / 255, blue: 124 / 255).opacity(0.85) : Color(red: 37 / 255, green: 37 / 255, blue: 41 / 255)
+    }
+    static var border: Color { electric ? violet.opacity(0.35) : Color.white.opacity(0.10) }
+    static var muted: Color {
+        electric ? Color(red: 196 / 255, green: 181 / 255, blue: 253 / 255) : Color(red: 151 / 255, green: 151 / 255, blue: 160 / 255)
+    }
+    static var selection: Color { electric ? violet.opacity(0.24) : Color.white.opacity(0.07) }
+    /// Highlight colour: cyan in Classic Dark, light lavender #D8B4FE in Midnight Electric.
+    /// Text colours on the translucent purple keep at least 4.5:1 contrast (WCAG AA, Hong Kong Gold Award)
+    /// even with a white desktop behind the window.
+    static var accent: Color { electric ? Color(red: 216 / 255, green: 180 / 255, blue: 254 / 255) : .cyan }
+    static var go: Color { electric ? Color(red: 134 / 255, green: 239 / 255, blue: 172 / 255) : .green }   // #86EFAC
+    static var stop: Color { electric ? Color(red: 254 / 255, green: 202 / 255, blue: 202 / 255) : .red }   // #FECACA
+    /// Edge of the window: a violet glow in Midnight Electric.
+    static var edge: Color { electric ? violet : Color.white.opacity(0.10) }
 }
 
 private struct ToolAction: Identifiable {
@@ -75,17 +93,28 @@ struct ManagerView: View {
 
     private var selectedTool: ToolDefinition? { selectedID.flatMap(tool) }
 
+    /// Solid in Classic Dark; blurred desktop under a translucent purple in Midnight Electric.
+    @ViewBuilder private var windowBackground: some View {
+        if preferences.theme.isTranslucent {
+            ZStack { BehindWindowBlur(); PaletteStyle.background }
+        } else {
+            PaletteStyle.background
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) { pageContent }
             if actionsOpen { actionOverlay }
         }
         .frame(minWidth: 760, minHeight: 520)
-        .background(PaletteStyle.background)
+        .background(windowBackground)
         .preferredColorScheme(.dark)
-        .tint(.cyan)
+        .tint(PaletteStyle.accent)
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(PaletteStyle.border, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 14)
+            .stroke(PaletteStyle.edge, lineWidth: preferences.theme.isTranslucent ? 1.5 : 1)
+            .shadow(color: preferences.theme.isTranslucent ? PaletteStyle.edge.opacity(0.8) : .clear, radius: 8))
         .background(LauncherKeyboardHandler(handle: handleKey).frame(width: 0, height: 0))
         .onAppear { ensureSelection(); focusSearch() }
         .onChange(of: query) { _, _ in ensureSelection() }
@@ -220,7 +249,7 @@ struct ManagerView: View {
             Button { togglePin(item) } label: {
                 Image(systemName: item.isPinned ? "pin.fill" : "pin")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(item.isPinned ? Color.cyan : PaletteStyle.muted.opacity(0.7))
+                    .foregroundStyle(item.isPinned ? PaletteStyle.accent : PaletteStyle.muted.opacity(0.7))
                     .frame(width: 30, height: 36).contentShape(Rectangle())
             }
             .buttonStyle(.plain).launcherPointer().padding(.trailing, 5)
@@ -268,8 +297,8 @@ struct ManagerView: View {
                     }
                     if item.isPinned {
                         Label(tr("Pinned", "已置顶"), systemImage: "pin.fill").font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.cyan).padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Color.cyan.opacity(0.10)).clipShape(Capsule())
+                            .foregroundStyle(PaletteStyle.accent).padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(PaletteStyle.accent.opacity(0.10)).clipShape(Capsule())
                     }
                 }
                 toolControls(item)
@@ -304,10 +333,10 @@ struct ManagerView: View {
                 Label(tr("Start", "启动"), systemImage: "play.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .frame(maxWidth: .infinity).frame(height: 36)
-                    .foregroundStyle(canStart ? Color.green : PaletteStyle.muted.opacity(0.65))
-                    .background(canStart ? Color.green.opacity(0.17) : Color.white.opacity(0.035))
+                    .foregroundStyle(canStart ? PaletteStyle.go : PaletteStyle.muted.opacity(0.65))
+                    .background(canStart ? PaletteStyle.go.opacity(0.17) : Color.white.opacity(0.035))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(canStart ? Color.green.opacity(0.3) : PaletteStyle.border))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(canStart ? PaletteStyle.go.opacity(0.5) : PaletteStyle.border))
             }
             .buttonStyle(.plain).launcherPointer().disabled(!canStart)
             .help(isDirty(item) ? tr("Save your changes before starting the tool", "保存修改后即可启动工具") : tr("Run the tool's Start command", "执行工具的启动命令"))
@@ -316,10 +345,10 @@ struct ManagerView: View {
                 Label(tr("End", "结束"), systemImage: "stop.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .frame(maxWidth: .infinity).frame(height: 36)
-                    .foregroundStyle(canEnd ? Color.red : PaletteStyle.muted.opacity(0.65))
-                    .background(canEnd ? Color.red.opacity(0.17) : Color.white.opacity(0.035))
+                    .foregroundStyle(canEnd ? PaletteStyle.stop : PaletteStyle.muted.opacity(0.65))
+                    .background(canEnd ? PaletteStyle.stop.opacity(0.17) : Color.white.opacity(0.035))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(canEnd ? Color.red.opacity(0.3) : PaletteStyle.border))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(canEnd ? PaletteStyle.stop.opacity(0.5) : PaletteStyle.border))
             }
             .buttonStyle(.plain).launcherPointer().disabled(!canEnd)
             .help(saved?.end.isEmpty ?? true ? tr("Stop the process started by Mung Tools", "停止由工具箱启动的进程") : tr("Run the tool's saved End command", "执行工具已保存的结束命令"))
@@ -345,7 +374,7 @@ struct ManagerView: View {
             Button(action: showImport) {
                 Label(tr("Import", "导入"), systemImage: "square.and.arrow.down")
                     .font(.system(size: 11, weight: .medium))
-            }.buttonStyle(.plain).launcherPointer().foregroundStyle(.cyan)
+            }.buttonStyle(.plain).launcherPointer().foregroundStyle(PaletteStyle.accent)
                 .disabled(manager.isQuitting).accessibilityIdentifier("import-tools")
             footerDivider
             Button(action: performPrimary) {
@@ -373,8 +402,8 @@ struct ManagerView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack(spacing: 12) {
-                            Image(systemName: "sparkles").font(.system(size: 23)).foregroundStyle(.cyan)
-                                .frame(width: 44, height: 44).background(Color.cyan.opacity(0.12))
+                            Image(systemName: "sparkles").font(.system(size: 23)).foregroundStyle(PaletteStyle.accent)
+                                .frame(width: 44, height: 44).background(PaletteStyle.accent.opacity(0.12))
                                 .clipShape(RoundedRectangle(cornerRadius: 11))
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(tr("Let Codex do the setup", "让 Codex 帮你添加"))
@@ -384,8 +413,8 @@ struct ManagerView: View {
                             }
                             Spacer(minLength: 8)
                             Text(tr("RECOMMENDED", "推荐")).font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.cyan).padding(.horizontal, 9).padding(.vertical, 5)
-                                .background(Color.cyan.opacity(0.10)).clipShape(Capsule())
+                                .foregroundStyle(PaletteStyle.accent).padding(.horizontal, 9).padding(.vertical, 5)
+                                .background(PaletteStyle.accent.opacity(0.10)).clipShape(Capsule())
                         }
                         Text(tr("Find my local tools, pair their Start and End scripts, and add them to Mung Tools.", "查找我的本地工具，配对启动与结束脚本，并添加到熊梦白 AI 工具箱。"))
                             .font(.system(size: 13)).lineSpacing(4).textSelection(.enabled)
@@ -397,15 +426,15 @@ struct ManagerView: View {
                                       systemImage: promptCopied ? "checkmark" : "doc.on.doc")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(Color.black).padding(.horizontal, 14).padding(.vertical, 10)
-                                    .background(Color.cyan).clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .background(PaletteStyle.accent).clipShape(RoundedRectangle(cornerRadius: 8))
                             }.buttonStyle(.plain).launcherPointer()
                                 .disabled(manager.isQuitting).accessibilityIdentifier("copy-codex-prompt")
                             Text(tr("Use Codex with access to your local project folders.", "请在有权访问本地项目文件夹的 Codex 中使用。"))
                                 .font(.system(size: 11)).foregroundStyle(PaletteStyle.muted).fixedSize(horizontal: false, vertical: true)
                         }
                     }.padding(21).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.cyan.opacity(0.035)).clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.cyan.opacity(0.18)))
+                        .background(PaletteStyle.accent.opacity(0.035)).clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(PaletteStyle.accent.opacity(0.18)))
 
                     HStack(spacing: 14) {
                         Image(systemName: "doc.badge.arrow.up").font(.system(size: 22)).foregroundStyle(PaletteStyle.muted)
@@ -589,7 +618,7 @@ struct ManagerView: View {
                     Image(systemName: "arrow.up.right").font(.system(size: 8, weight: .semibold))
                 }
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Color.cyan.opacity(0.95))
+                .foregroundStyle(PaletteStyle.accent.opacity(0.95))
             }
             .buttonStyle(.plain).launcherPointer()
             .disabled(creatorProfileURL == nil)
@@ -715,7 +744,7 @@ struct ManagerView: View {
     }
 
     private func toolIcon(_ item: ToolDefinition, size: CGFloat) -> some View {
-        let accent: Color = item.start.kind == .shell ? .purple : .cyan
+        let accent: Color = item.start.kind == .shell ? .purple : PaletteStyle.accent
         return Image(systemName: item.openURL.isEmpty ? "terminal" : "square.stack.3d.up")
             .font(.system(size: size * 0.46, weight: .medium)).foregroundStyle(accent.opacity(0.9))
             .frame(width: size, height: size).background(accent.opacity(0.12))

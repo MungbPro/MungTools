@@ -42,6 +42,9 @@ Start never runs automatically when Mung Tools opens. Stop a managed process bef
 - Click the menu-bar icon to open or hide the window. Right-click it for quick actions.
 - The top-right **×** only hides the window. It does not save a draft, stop tools, or quit Mung Tools.
 - Use the globe button to choose English or Simplified Chinese. Names, paths, commands, and existing log output remain as entered.
+- Right-click the menu-bar icon and choose **Theme** for **Classic Dark** or **Midnight Electric**, a translucent deep purple. Both keep text contrast at WCAG AA (4.5:1).
+
+If the menu-bar icon disappears, open **Mung Tools.app** again from Applications. This restores the icon and opens the window while keeping your tools running. Its position is remembered across launches. If your menu bar is crowded, hold **⌘** and drag the terminal icon closer to the clock when it is visible.
 
 ## Keyboard shortcuts
 

@@ -356,7 +356,10 @@ final class ToolManager: ObservableObject {
         forcedTokens.remove(token)
         if wasRequested { externalSessions.remove(id) }
         else if status == 0 && reason == .exit { externalSessions.insert(id) }
-        if let stop = ends[id], stop.process.isRunning {
+        // End can exit before its MainActor callback runs. Keep waiting until
+        // that callback decides whether Stop succeeded, avoiding a false Start
+        // failure while an already-finished Stop still awaits delivery.
+        if let stop = ends[id] {
             states[id] = ToolRuntimeState(phase: .stopping, detail: tr("The start process has exited. Waiting for the stop command to finish.", "启动进程已退出，正在等待停止命令完成。"), pid: stop.process.processIdentifier)
         } else if let message = stopFailures[id] {
             fail(id, message)

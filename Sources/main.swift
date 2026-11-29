@@ -5,7 +5,7 @@ import Combine
 @MainActor
 final class LauncherAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     let manager = ToolManager(dataDirectory: AppPaths.dataDirectory)
-    private var statusItem: NSStatusItem!
+    private var statusItem: NSStatusItem?
     private let statusMenu = NSMenu()
     private var managerWindow: NSWindow?
     private var allowTermination = false
@@ -52,19 +52,11 @@ final class LauncherAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             name: Notification.Name("MungToolsCollapse"), object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshInterfaceLanguage(_:)),
             name: .mungToolsLanguageDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(applyWindowTheme),
+            name: .mungToolsThemeDidChange, object: nil)
         installMainMenu()
         NSApp.appearance = NSAppearance(named: .darkAqua)
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let image = NSImage(systemSymbolName: "terminal", accessibilityDescription: AppLanguage.current.appName) {
-            image.isTemplate = true
-            statusItem.button?.image = image
-        } else {
-            statusItem.button?.title = tr("Tools", "工具")
-        }
-        statusItem.button?.toolTip = tr("Mung Tools · Click to open or collapse · Right-click for tools", "熊梦白 AI 工具箱 · 点击展开或收起 · 右键打开工具菜单")
-        statusItem.button?.target = self
-        statusItem.button?.action = #selector(statusItemClicked(_:))
-        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        installStatusItem()
         statusMenu.autoenablesItems = false
         statusMenu.delegate = self
         hasFinishedLaunching = true
@@ -74,6 +66,28 @@ final class LauncherAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             pendingImportURLs.removeAll()
             importDocuments(urls)
         }
+    }
+
+    private func installStatusItem() {
+        // Reopening the app can repair an item lost after the menu-bar host or
+        // display configuration changes, without restarting any managed tools.
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+        let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.autosaveName = "MungTools"
+        statusItem.isVisible = true
+        if let image = NSImage(systemSymbolName: "terminal", accessibilityDescription: AppLanguage.current.appName) {
+            image.isTemplate = true
+            statusItem.button?.image = image
+        } else {
+            statusItem.length = NSStatusItem.variableLength
+            statusItem.button?.title = tr("Tools", "工具")
+        }
+        statusItem.button?.setAccessibilityLabel(AppLanguage.current.appName)
+        statusItem.button?.toolTip = tr("Mung Tools · Click to open or collapse · Right-click for tools", "熊梦白 AI 工具箱 · 点击展开或收起 · 右键打开工具菜单")
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(statusItemClicked(_:))
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        self.statusItem = statusItem
     }
 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
@@ -167,6 +181,11 @@ final class LauncherAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if ClipboardFolders.isInstalled {
+            menu.addItem(ClipboardFolders.menuItem(.today, target: self, action: #selector(openClipboardFolder(_:))))
+            menu.addItem(ClipboardFolders.menuItem(.all, target: self, action: #selector(openClipboardFolder(_:))))
+            menu.addItem(.separator())
+        }
         if managerWindow?.isVisible == true && !NSApp.isHidden {
             menu.addItem(item(tr("Collapse to Menu Bar", "收起到菜单栏"), #selector(collapseManager(_:)), key: "h"))
         } else {
@@ -222,7 +241,23 @@ final class LauncherAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
         languageItem.submenu = languages
         menu.addItem(languageItem)
+        let themeItem = NSMenuItem(title: tr("Theme", "外观主题"), action: nil, keyEquivalent: "")
+        let themes = NSMenu()
+        for theme in AppTheme.allCases {
+            let choice = NSMenuItem(title: theme.displayName, action: #selector(changeTheme(_:)), keyEquivalent: "")
+            choice.target = self
+            choice.representedObject = theme.rawValue
+            choice.state = theme == AppTheme.current ? .on : .off
+            themes.addItem(choice)
+        }
+        themeItem.submenu = themes
+        menu.addItem(themeItem)
         menu.addItem(item(tr("Quit Mung Tools…", "退出熊梦白 AI 工具箱…"), #selector(quitApp(_:)), key: "q"))
+    }
+
+    @objc private func openClipboardFolder(_ sender: NSMenuItem) {
+        guard let folder = (sender.representedObject as? String).flatMap(ClipboardFolders.Folder.init(rawValue:)) else { return }
+        ClipboardFolders.open(folder)
     }
 
     private func item(_ title: String, _ action: Selector, id: UUID? = nil, key: String = "") -> NSMenuItem {
@@ -237,6 +272,7 @@ final class LauncherAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     @objc private func reopenManager(_ notification: Notification) {
+        installStatusItem()
         if let paths = notification.userInfo?["importPaths"] as? [String], !paths.isEmpty {
             importDocuments(paths.map { URL(fileURLWithPath: $0).standardizedFileURL })
         } else {
@@ -245,7 +281,7 @@ final class LauncherAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     @objc private func statusItemClicked(_ sender: Any?) {
-        guard let button = statusItem.button else { return }
+        guard let button = statusItem?.button else { return }
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             statusMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY - 4), in: button)
@@ -270,6 +306,8 @@ final class LauncherAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             window.titlebarAppearsTransparent = true
             window.isMovableByWindowBackground = true
             window.backgroundColor = NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.122, alpha: 1)
+            managerWindow = window
+            applyWindowTheme()
             window.standardWindowButton(.closeButton)?.isHidden = true
             window.standardWindowButton(.miniaturizeButton)?.isHidden = true
             window.standardWindowButton(.zoomButton)?.isHidden = true
@@ -285,10 +323,25 @@ final class LauncherAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        installStatusItem()
         showManager(nil)
         return true
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    @objc private func changeTheme(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String, let theme = AppTheme(rawValue: value) else { return }
+        AppPreferences.shared.theme = theme
+    }
+
+    /// Clear, non-opaque window for translucent themes so the blur shows the desktop.
+    @objc private func applyWindowTheme() {
+        guard let window = managerWindow else { return }
+        let translucent = AppTheme.current.isTranslucent
+        window.isOpaque = !translucent
+        window.backgroundColor = translucent ? .clear : NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.122, alpha: 1)
+        window.invalidateShadow()
+    }
 
     @objc private func changeLanguage(_ sender: NSMenuItem) {
         guard let value = sender.representedObject as? String, let language = AppLanguage(rawValue: value) else { return }

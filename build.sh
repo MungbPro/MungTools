@@ -39,8 +39,8 @@ cat > "$app_path/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>Mung Tools</string>
 <key>CFBundleIconFile</key><string>MungTools</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.3.1</string>
-<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleShortVersionString</key><string>1.3.3</string>
+<key>CFBundleVersion</key><string>10</string>
 <key>UTExportedTypeDeclarations</key><array><dict>
   <key>UTTypeIdentifier</key><string>pro.mungb.tool-launcher.import</string>
   <key>UTTypeDescription</key><string>Mung Tools Import</string>

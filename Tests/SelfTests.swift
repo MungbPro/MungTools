@@ -258,14 +258,23 @@ enum LauncherSelfTests {
             try await wait { store.state(for: stubbornTool.id).phase == .idle }
             try check(sentinel.isRunning, "Force Stop affects only a process group held by this session")
 
-            let raceScript = try script("race.command", "if [ -f once.marker ]; then /bin/sleep 30; else touch once.marker; fi")
+            let raceScript = try script("race.command", "if [ -f once.marker ]; then touch restarted.marker; exec /bin/sleep 30; else touch once.marker; fi")
             let race = ToolDefinition(name: "快速重新启动", workingDirectory: root.path,
                 start: ToolCommand(kind: .script, value: raceScript.path))
             try store.save(race); store.start(race.id)
-            usleep(250_000) // Deliberately defer old exit callback on main actor.
+            let firstRacePID = store.state(for: race.id).pid
+            // Keep the exit callback queued until the first process has actually
+            // exited. A fixed delay can leave the original process running.
+            let raceDeadline = Date().addingTimeInterval(5)
+            while store.hasActiveTasks && Date() < raceDeadline { usleep(20_000) }
+            try check(firstRacePID != nil && !store.hasActiveTasks && store.state(for: race.id).phase == .running &&
+                      FileManager.default.fileExists(atPath: root.appendingPathComponent("once.marker").path),
+                      "The original process exited while its MainActor callback is still queued")
             store.start(race.id)
-            try await Task.sleep(nanoseconds: 100_000_000)
-            try check(store.state(for: race.id).phase == .running && store.state(for: race.id).pid != nil, "A stale exit callback cannot overwrite a newer run")
+            try await wait { FileManager.default.fileExists(atPath: root.appendingPathComponent("restarted.marker").path) }
+            try check(store.state(for: race.id).phase == .running && store.state(for: race.id).pid != nil &&
+                      store.state(for: race.id).pid != firstRacePID && store.errorMessage == nil,
+                      "A stale exit callback cannot overwrite a newer run")
             store.stop(race.id)
             try await wait { store.state(for: race.id).phase == .idle }
 
@@ -286,6 +295,33 @@ enum LauncherSelfTests {
             }
             try check(!store.sessionToolIDs.contains(pendingExit.id),
                       "Stop All runs End before a pending Start exit callback can drop the session")
+
+            let pendingStop = ToolDefinition(name: "Pending Stop callback", workingDirectory: root.path,
+                start: ToolCommand(kind: .shell, value: "exit 143"),
+                end: ToolCommand(kind: .shell, value: "exit 0"))
+            try store.save(pendingStop); store.start(pendingStop.id)
+            // Keep both exit callbacks queued on this MainActor: Start exits
+            // first, then End exits before either callback can update state.
+            let startExitDeadline = Date().addingTimeInterval(5)
+            while store.hasActiveTasks && Date() < startExitDeadline { usleep(20_000) }
+            try check(!store.hasActiveTasks && store.state(for: pendingStop.id).phase == .running,
+                      "Start failure is queued before the Stop command runs")
+            store.stop(pendingStop.id)
+            let stopExitDeadline = Date().addingTimeInterval(5)
+            while store.hasActiveTasks && Date() < stopExitDeadline { usleep(20_000) }
+            try check(!store.hasActiveTasks && store.state(for: pendingStop.id).phase == .stopping,
+                      "Stop has exited while both MainActor exit callbacks remain queued")
+            try await wait { store.state(for: pendingStop.id).phase == .idle && !store.sessionToolIDs.contains(pendingStop.id) }
+            try check(store.errorMessage == nil,
+                      "A successful pending Stop callback prevents a false exit-143 alert")
+
+            let unexpectedTermination = ToolDefinition(name: "Unexpected exit 143", workingDirectory: root.path,
+                start: ToolCommand(kind: .shell, value: "exit 143"))
+            try store.save(unexpectedTermination); store.start(unexpectedTermination.id)
+            try await wait { store.state(for: unexpectedTermination.id).phase == .failed }
+            try check(store.errorMessage?.contains("143") == true,
+                      "Exit 143 without a requested Stop remains a reported failure")
+            store.errorMessage = nil
 
             let backgroundStart = try script("background.command", "/bin/sleep 20 > detached.log 2>&1 &\necho $! > detached.pid\nexit 0")
             var background = ToolDefinition(name: "后台服务", workingDirectory: root.path,
